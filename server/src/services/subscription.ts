@@ -1,5 +1,5 @@
 import type { Node, Proxy, Subscription } from '../../../shared/types.ts'
-import { db } from '../db.ts'
+import { db, pruneDeletedNodeRefs } from '../db.ts'
 import { parseSubscription, parseUserinfo, rawOf } from '../core/sub-parse.ts'
 import YAML from 'yaml'
 import { CLASH_YAML, safeRegex, uid } from '../core/util.ts'
@@ -74,6 +74,7 @@ export function mergeSubNodes(sub: Subscription, proxies: Proxy[]) {
   const at = firstIdx >= 0 ? nodes.slice(0, firstIdx).filter((n) => rest.includes(n)).length : rest.length
   rest.splice(at, 0, ...fresh)
   db.data.nodes = rest
+  pruneDeletedNodeRefs(db.data)
 }
 
 export async function refreshSubscription(sub: Subscription): Promise<{ count: number; errors: string[] }> {

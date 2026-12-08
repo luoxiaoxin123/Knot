@@ -187,7 +187,10 @@ export default function NodesPage() {
     try {
       const r = await api.post<{ brokenChains?: string[] }>('/nodes/batch', { action, ids })
       if (r.brokenChains?.length) toast(`以下链式节点失去了依赖：${r.brokenChains.join('、')}`, 'error')
-      if (action === 'delete') setSelected(new Set())
+      if (action === 'delete') {
+        setSelected(new Set())
+        qc.invalidateQueries({ queryKey: ['profiles'] })
+      }
       refresh()
     } catch (e: any) {
       toast(e.message, 'error')
@@ -199,6 +202,7 @@ export default function NodesPage() {
     try {
       const r = await api.del<{ brokenChains?: string[] }>(`/nodes/${n.id}`)
       if (r.brokenChains?.length) toast(`以下链式节点失去了依赖：${r.brokenChains.join('、')}`, 'error')
+      qc.invalidateQueries({ queryKey: ['profiles'] })
       refresh()
     } catch (e: any) {
       toast(e.message, 'error')

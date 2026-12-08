@@ -2,7 +2,7 @@ import YAML from 'yaml'
 import { NO_RESOLVE_TYPES, type CustomGroup, type CustomRule, type Node, type OutputTarget, type Profile, type Proxy, type RuleTemplate, type Settings, type Subscription } from '../../../shared/types.ts'
 import { generateIos, type IosOptions } from './ios.ts'
 import { stashTransform } from './stash.ts'
-import { applyCustomGroups, applyCustomGroupsSingbox, groupsToCustom } from './custom-groups.ts'
+import { applyCustomGroups, applyCustomGroupsSingbox, groupsToCustom, ruleTarget } from './custom-groups.ts'
 import { AUTO_GROUP, PROXY_GROUP, geoUrl, normalizeModules, type RuleModule } from './rules/modules.ts'
 import { parseIni } from './rules/ini.ts'
 import { GROUP_REGIONS, REGIONS, detectRegion, flagEmoji, type Region } from './region.ts'
@@ -530,11 +530,76 @@ function buildClashParts(ctx: GenContext, profile: Profile, resolved: ResolvedPr
   return { config, groups, rules, providers, defaultProxy }
 }
 
+const REGION_GROUP_NAMES = new Set(REGIONS.map((r) => `${r.flag} ${r.name}节点`))
+
 /** 当前配置自动生成的分组，转换为可编辑的自定义分组（拖拽编辑器的初始数据） */
 export function draftCustomGroups(ctx: GenContext, profile: Profile): CustomGroup[] {
   const resolved = resolveProxies(ctx, profile)
   const parts = buildClashParts(ctx, { ...profile, groupMode: 'auto' }, resolved, [])
   return groupsToCustom(parts.groups, resolved)
+}
+
+/**
+ * 将已保存的自定义代理组与当前规则同步：
+ * - 规则中不再存在的自动 / 规则分组自动移除（同时清理其他分组对它的引用）
+ * - 规则中新增引用的分组自动补入（插在兜底分组前；已存在或已改名的保持原样）
+ * - 用户在编辑器里手动新建、与规则无关的分组不受影响
+ */
+export function syncCustomGroups(ctx: GenContext, profile: Profile, removedPolicies?: ReadonlySet<string>): CustomGroup[] {
+  const resolved = resolveProxies(ctx, profile)
+  const parts = buildClashParts(ctx, { ...profile, groupMode: 'auto' }, resolved, [])
+  const draft = groupsToCustom(parts.groups, resolved)
+  const draftNames = new Set(draft.map((g) => g.name))
+  const ruleTargets = new Set(parts.rules.map(ruleTarget).filter(Boolean))
+
+  // 1. 保留仍然有效的分组；手动建的分组若恰好匹配当前规则分组名，补上 origin 便于后续改名 / 删除联动
+  const kept: CustomGroup[] = []
+  const droppedNames = new Set<string>()
+  for (const g of profile.customGroups) {
+    let next: CustomGroup | null = null
+    if (g.origin) {
+      if (draftNames.has(g.origin) || (profile.regionGroups && REGION_GROUP_NAMES.has(g.origin))) next = { ...g, members: [...g.members] }
+      else if (draftNames.has(g.name)) next = { ...g, origin: g.name, members: [...g.members] }
+    } else if (removedPolicies?.has(g.name) && !draftNames.has(g.name)) {
+      next = null
+    } else {
+      next = { ...g, ...(ruleTargets.has(g.name) && draftNames.has(g.name) ? { origin: g.name } : {}), members: [...g.members] }
+    }
+    if (next) kept.push(next)
+    else droppedNames.add(g.name)
+  }
+  if (droppedNames.size) {
+    for (const g of kept) g.members = g.members.filter((m) => !droppedNames.has(m))
+  }
+
+  // 2. 补入规则引用了但自定义分组中尚未包含的新分组
+  const covered = new Set<string>()
+  for (const g of kept) {
+    covered.add(g.name)
+    if (g.origin) covered.add(g.origin)
+  }
+  const missing = draft.filter((d) => ruleTargets.has(d.name) && !covered.has(d.name))
+  if (!missing.length) return kept
+
+  const rename = new Map(kept.filter((g) => g.origin && g.origin !== g.name).map((g) => [g.origin!, g.name]))
+  const finalNames = new Set([...kept.map((g) => g.name), ...missing.map((g) => g.name)])
+  const added = missing.map((d) => ({
+    ...d,
+    members: [
+      ...new Set(
+        d.members
+          .map((m) => (m.startsWith('node:') ? m : rename.get(m) ?? m))
+          .filter((m) => m.startsWith('node:') || BUILTIN_POLICIES.has(m) || (finalNames.has(m) && m !== d.name)),
+      ),
+    ],
+  }))
+
+  const finalRule = parts.rules.find(isMatchRule)
+  const finalName = finalRule ? ruleTarget(finalRule) : ''
+  const finalIdx = finalName ? kept.findIndex((g) => g.name === finalName || g.origin === finalName) : -1
+  if (finalIdx >= 0) kept.splice(finalIdx, 0, ...added)
+  else kept.push(...added)
+  return kept
 }
 
 export interface ClashStructure {

@@ -45,6 +45,7 @@ export default function SubsPage() {
   const reload = () => {
     qc.invalidateQueries({ queryKey: ['subs'] })
     qc.invalidateQueries({ queryKey: ['nodes'] })
+    qc.invalidateQueries({ queryKey: ['profiles'] })
   }
 
   const refresh = async (s: Subscription) => {

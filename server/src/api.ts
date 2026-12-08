@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { AccessControl, CustomGroup, CustomRule, Node, Profile, Proxy, RuleTemplate, Share, Subscription } from '../../shared/types.ts'
 import { RULE_TYPES } from '../../shared/types.ts'
 import { parseRuleLines } from '../../shared/rules-yaml.ts'
-import { db, defaultAccess, newProfile } from './db.ts'
+import { db, defaultAccess, newProfile, pruneDeletedNodeRefs, pruneProfileNodeRefs } from './db.ts'
 import {
   checkSetupToken,
   clearFailures,
@@ -43,8 +43,8 @@ import { renameUri, toUri } from './core/uri-emit.ts'
 import { parseUri } from './core/uri-parse.ts'
 import { CLASH_YAML, uid } from './core/util.ts'
 import { MODULES, MODULE_PRESETS } from './core/rules/modules.ts'
-import { draftCustomGroups, generate, policyOptions, resolveProxies } from './core/generate.ts'
-import { genCtx } from './ctx.ts'
+import { draftCustomGroups, generate, policyOptions, resolveProxies, syncCustomGroups } from './core/generate.ts'
+import { customRulePolicies, genCtx, syncProfilesForRules } from './ctx.ts'
 import { checkNodes, coreVersion, findCore } from './services/core.ts'
 import { DEFAULT_EXCLUDE, DEFAULT_SUB_UA, refreshSubscription, refreshTemplate } from './services/subscription.ts'
 import { testNodes } from './services/latency.ts'
@@ -388,6 +388,7 @@ api.post('/nodes/batch', async (c) => {
   if (action === 'delete') {
     const deps = dependents(set)
     db.data.nodes = db.data.nodes.filter((n) => !set.has(n.id) || n.source.kind === 'sub')
+    pruneDeletedNodeRefs(db.data)
     db.save()
     return c.json({ ok: true, brokenChains: deps.map((d) => d.name) })
   }
@@ -421,6 +422,7 @@ api.delete('/nodes/:id', (c) => {
   if (n.source.kind === 'sub') return c.json(bad('订阅节点请在订阅源中管理（可停用）'), 400)
   const deps = dependents(new Set([id]))
   db.data.nodes = db.data.nodes.filter((x) => x.id !== id)
+  pruneDeletedNodeRefs(db.data)
   db.save()
   return c.json({ ok: true, brokenChains: deps.map((d) => d.name) })
 })
@@ -563,6 +565,7 @@ api.delete('/subs/:id', (c) => {
   db.data.subscriptions = db.data.subscriptions.filter((s) => s.id !== id)
   db.data.nodes = db.data.nodes.filter((n) => !ids.has(n.id))
   for (const p of db.data.profiles) p.sources = p.sources.filter((s) => s !== id)
+  pruneDeletedNodeRefs(db.data)
   db.save()
   return c.json({ ok: true, brokenChains: deps.map((d) => d.name) })
 })
@@ -624,7 +627,9 @@ api.put('/rules/custom', async (c) => {
     return rule
   })
   if (errors.length) return c.json(bad(errors[0]), 400)
+  const prevPolicies = customRulePolicies(db.data.customRules)
   db.data.customRules = next
+  syncProfilesForRules(prevPolicies)
   db.save()
   return c.json(db.data.customRules)
 })
@@ -824,6 +829,7 @@ function profilePatch(p: Profile, b: any): string | null {
       return `覆写 YAML 有误：${e.message}`
     }
   }
+  pruneProfileNodeRefs(p, new Set(db.data.nodes.map((n) => n.id)))
   return null
 }
 
@@ -910,7 +916,9 @@ api.post('/profiles/groups-draft', async (c) => {
     const target = n.source.kind === 'chain' ? byId.get(n.source.targetId) : n
     return { id: n.id, name, type: target?.proxy.type || n.proxy.type, source: n.source }
   })
-  return c.json({ draft: draftCustomGroups(ctx, p), nodes })
+  const draft = draftCustomGroups(ctx, p)
+  const groups = p.groupMode === 'custom' && p.customGroups?.length ? syncCustomGroups(ctx, p) : draft
+  return c.json({ draft, groups, nodes })
 })
 
 /** 预览：可传入未保存的配置 */

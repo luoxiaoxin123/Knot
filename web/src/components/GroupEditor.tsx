@@ -44,6 +44,15 @@ function newId() {
   return Math.random().toString(36).slice(2, 12)
 }
 
+/** 移除已不在当前可用节点中的引用（已删除、已停用或被筛选排除） */
+function pruneMembers(groups: CustomGroup[], nodes: EditorNode[]): CustomGroup[] {
+  const valid = new Set(nodes.map((n) => n.id))
+  return groups.map((g) => ({
+    ...g,
+    members: g.members.filter((m) => !m.startsWith('node:') || valid.has(m.slice(5))),
+  }))
+}
+
 /** 分组 target 是否可以加入成员 ref（避免自身引用和循环引用） */
 function canContain(groups: CustomGroup[], target: string, ref: string): boolean {
   if (ref === target) return false
@@ -90,7 +99,7 @@ export function GroupEditor({
 }) {
   const toast = useToast()
   const { data: subs } = useSubs()
-  const [groups, setGroups] = useState<CustomGroup[]>(initial || [])
+  const [groups, setGroups] = useState<CustomGroup[]>(() => (initial ? pruneMembers(initial, nodes) : []))
   const [cols, setCols] = useState(() => Number(localStorage.getItem('sw:groupCols')) || 4)
   const [hideAdded, setHideAdded] = useState(false)
   const [q, setQ] = useState('')
@@ -101,8 +110,8 @@ export function GroupEditor({
   const wide = useIsWide()
 
   useEffect(() => {
-    if (initial) setGroups(initial)
-  }, [initial])
+    if (initial) setGroups(pruneMembers(initial, nodes))
+  }, [initial, nodes])
   useEffect(() => {
     try {
       localStorage.setItem('sw:groupCols', String(cols))
@@ -126,13 +135,12 @@ export function GroupEditor({
   const label = (ref: string): ReactNode => {
     if (ref.startsWith('node:')) {
       const n = nodeById.get(ref.slice(5))
-      return n ? (
+      if (!n) return null
+      return (
         <span className="flex min-w-0 items-center gap-1.5">
           <TypeBadge type={n.type} />
           <span className="truncate">{n.name}</span>
         </span>
-      ) : (
-        <span className="truncate italic text-zinc-400">已不在此配置中的节点</span>
       )
     }
     if (BUILTINS.includes(ref)) return <span className={cx('font-mono text-xs', ref === 'DIRECT' ? 'text-emerald-600' : 'text-red-600')}>{ref}</span>

@@ -61,14 +61,31 @@ export function newProfile(name: string): Profile {
   }
 }
 
+/** 清理单个输出配置中指向已删除节点的残留引用 */
+export function pruneProfileNodeRefs(p: Profile, ids: Set<string>) {
+  p.nodeIds = p.nodeIds.filter((id) => ids.has(id))
+  p.knownNodeIds = p.knownNodeIds.filter((id) => ids.has(id))
+  for (const g of p.customGroups) {
+    g.members = g.members.filter((m) => !m.startsWith('node:') || ids.has(m.slice(5)))
+  }
+}
+
+/** 清理全部输出配置中指向已删除节点的残留引用 */
+export function pruneDeletedNodeRefs(d: DbData) {
+  const ids = new Set(d.nodes.map((n) => n.id))
+  for (const p of d.profiles) pruneProfileNodeRefs(p, ids)
+}
+
 /** 补全旧版本数据缺少的字段 */
 export function migrate(d: DbData) {
   for (const p of d.profiles) {
+    p.nodeIds ??= []
     p.groupMode ??= 'auto'
     p.customGroups ??= []
     p.knownNodeIds ??= []
     p.accessControl = { ...defaultAccess(), ...p.accessControl }
   }
+  pruneDeletedNodeRefs(d)
   d.shares ??= []
   // 内核路径改为只能用 MIHOMO_PATH 环境变量指定，旧数据和备份里的值不再使用
   delete (d.settings as any).corePath

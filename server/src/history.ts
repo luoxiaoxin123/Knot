@@ -4,6 +4,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Node, Profile, RuleTemplate } from '../../shared/types.ts'
 import { DATA_DIR, db, migrate } from './db.ts'
+import { customRulePolicies, syncProfilesForRules } from './ctx.ts'
 import { deepClone, uid } from './core/util.ts'
 
 export type HistoryKind = 'profile' | 'rules' | 'template' | 'nodes'
@@ -128,6 +129,7 @@ export function restoreHistory(id: string): string {
   const before = capture(e.kind, e.refId)
   const d = db.data
   const data = deepClone(e.data)
+  let prevRulePolicies: Set<string> | null = null
   switch (e.kind) {
     case 'profile': {
       const cur = d.profiles.find((x) => x.id === e.refId)
@@ -145,6 +147,7 @@ export function restoreHistory(id: string): string {
       break
     }
     case 'rules':
+      prevRulePolicies = customRulePolicies(d.customRules)
       d.customRules = data
       break
     case 'template': {
@@ -165,6 +168,7 @@ export function restoreHistory(id: string): string {
     }
   }
   migrate(d)
+  if (prevRulePolicies) syncProfilesForRules(prevRulePolicies)
   db.save()
   commit(e.kind, e.refId, `恢复到 ${new Date(e.at).toLocaleString('zh-CN', { hour12: false })} 的版本`, before)
   return e.label

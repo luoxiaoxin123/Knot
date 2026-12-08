@@ -91,15 +91,15 @@ function Editor({ initial }: { initial: Profile }) {
   }, [dirty, confirm, navigate])
 
   const selected = useMemo(() => selectNodes(f, nodes || [], subs || []), [f, nodes, subs])
+  const selectedIds = useMemo(() => (nodes && subs ? new Set(selected.map((n) => n.id)) : null), [nodes, subs, selected])
 
   const [groupEditor, setGroupEditor] = useState<{ initial: CustomGroup[] | null; nodes: EditorNode[] } | null>(null)
 
   const openGroupEditor = async () => {
     setGroupEditor({ initial: null, nodes: [] })
     try {
-      const r = await api.post<{ draft: CustomGroup[]; nodes: EditorNode[] }>('/profiles/groups-draft', { profile: f })
-      const initial = f.groupMode === 'custom' && f.customGroups.length ? f.customGroups : r.draft
-      setGroupEditor({ initial, nodes: r.nodes })
+      const r = await api.post<{ draft: CustomGroup[]; groups: CustomGroup[]; nodes: EditorNode[] }>('/profiles/groups-draft', { profile: f })
+      setGroupEditor({ initial: r.groups, nodes: r.nodes })
     } catch (e: any) {
       toast(e.message, 'error')
       setGroupEditor(null)
@@ -297,7 +297,7 @@ function Editor({ initial }: { initial: Profile }) {
                 <div className="flex flex-wrap gap-1.5">
                   {f.customGroups.map((g) => (
                     <Badge key={g.id} title={g.type}>
-                      {g.name} · {g.members.filter((m) => m.startsWith('node:')).length}
+                      {g.name} · {g.members.filter((m) => m.startsWith('node:') && (!selectedIds || selectedIds.has(m.slice(5)))).length}
                     </Badge>
                   ))}
                 </div>

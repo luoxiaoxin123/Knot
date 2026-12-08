@@ -126,6 +126,7 @@ function CustomRules() {
     qc.setQueryData(['customRules'], next)
     try {
       await api.put('/rules/custom', next)
+      qc.invalidateQueries({ queryKey: ['profiles'] })
       return true
     } catch (e: any) {
       qc.setQueryData(['customRules'], prev)
@@ -167,6 +168,7 @@ function CustomRules() {
       const list = yamlToRules(yamlText, rules || [], newId)
       await api.put('/rules/custom', list)
       await qc.invalidateQueries({ queryKey: ['customRules'] })
+      qc.invalidateQueries({ queryKey: ['profiles'] })
       setYamlDirty(false)
       toast(`已保存 ${list.length} 项`)
     } catch (e: any) {
